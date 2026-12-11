@@ -43,6 +43,10 @@ jobs:
           done
           curl -fsSL --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          # Place the compatibility symbol in the archive member already used by Adaptor.
+          fc="$DALI_DIR/android-dependencies/libfontconfig"
+          sed -i '/^android\/fc-android\.c$/d' "$fc/android/sources.list"
+          cat "$fc/android/fc-android.c" >> "$fc/src/fccfg.c"
           cd dali-demo/build/android
           ndk_version=$(basename "$ANDROID_NDK")
           sed -i "s/ndkVersion .*$/ndkVersion '$ndk_version'/" app/build.gradle
