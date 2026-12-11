@@ -5,6 +5,46 @@ on:
 permissions:
   contents: read
 jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: android-dependencies
+          ref: 0e4e17884b06037f96c525125adc60dc68a7af46
+          persist-credentials: false
+      - name: Install Android NDK r29 and CMake
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" "ndk;29.0.14206865"'
+      - name: Build all static Android dependencies from a clean checkout
+        working-directory: android-dependencies/cmake
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-24
+          export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          export PREFIX="$RUNNER_TEMP/static-install"
+          unset SHARED
+          ./buildall.sh
+      - name: Verify staged libraries, version and font configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/static-install"
+          lib="$prefix/lib/arm64-v8a"
+          for name in fontconfig freetype expat cairo harfbuzz; do test -s "$lib/lib$name.a"; done
+          for file in fonts.conf fonts.dtd local.conf; do test -s "$prefix/files/fonts/$file"; done
+          header="$prefix/include/fontconfig/fontconfig.h"
+          for item in 'MAJOR 2' 'MINOR 14' 'REVISION 2'; do
+            read -r field value <<< "$item"
+            grep -Eq "^#define[[:space:]]+FC_$field[[:space:]]+$value([[:space:]]|$)" "$header"
+          done
+          grep -Ex 'Version: 2\.14\.2' "$lib/pkgconfig/fontconfig.pc"
+          nm="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm" -g --defined-only "$lib/libfontconfig.a" > "$RUNNER_TEMP/fc-symbols"
+          for symbol in FcConfigParseAndLoadFromMemory FcConfigPathInit; do
+            grep -E " T $symbol$" "$RUNNER_TEMP/fc-symbols"
+          done
   demo:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -12,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: android-dependencies
-          ref: 02ea54234cbf5b1e71f11066d848c025a5809071
+          ref: 0e4e17884b06037f96c525125adc60dc68a7af46
           persist-credentials: false
       - name: Set up DALi Android toolchain
         shell: bash
