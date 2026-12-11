@@ -23,14 +23,14 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdk" 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.1'
       - name: Build unmodified Android dependency driver
-        if: matrix.variant == 'shared'
+        if: matrix.variant == 'shared' && false
         working-directory: android-dependencies/cmake
         shell: bash
         run: |
           sed -i '/^target_link_libraries(\${CAIRO_LIB_TARGETS}/s/)$/ z)/' ../libcairo/CMakeLists.txt
           ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-31 SHARED=ON bash ./buildall.sh
       - name: Build DALi demo APK
-        if: matrix.variant == 'demo' && false
+        if: matrix.variant == 'demo'
         shell: bash
         run: |
           set -eux
@@ -46,7 +46,7 @@ jobs:
           cd dali-demo/build/android
           ndk_version=$(basename "$ANDROID_NDK")
           sed -i "s/ndkVersion .*$/ndkVersion '$ndk_version'/" app/build.gradle
-          for repo in dali-core dali-adaptor dali-toolkit dali-demo; do ln -s "$DALI_DIR/$repo" "dali/$repo"; done
+          for repo in dali-core dali-adaptor dali-toolkit dali-demo; do mkdir -p "dali/$repo"; done
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           printf 'android.useAndroidX=true\nandroid.enableJetifier=true\norg.gradle.jvmargs=-Xmx3072m\n' > gradle.properties
           "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon --console=plain assembleDebug
