@@ -1,56 +1,54 @@
-name: Android Fontconfig validation
+name: DALi Android integration check
 on:
   push:
     branches: [verify/fontconfig-2.14.2-ndk]
 permissions:
   contents: read
 jobs:
-  android:
+  integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shared: ["OFF", "ON"]
+        variant: [demo, shared]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Build ABI dependencies and a native consumer
-        env:
-          SHARED: ${{ matrix.shared }}
-          ANDROID_ABI: arm64-v8a
-          ANDROID_PLATFORM: android-24
+        with:
+          path: android-dependencies
+      - name: Set up DALi Android toolchain
         shell: bash
         run: |
-          set -euo pipefail
-          export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME" PREFIX="$RUNNER_TEMP/dali"
-          if [ ! -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake" ]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1'
-          fi
-          # Run the PR's exact driver and options for the Fontconfig dependency closure.
-          python3 - <<'PY'
-          from pathlib import Path
-          driver = Path('cmake/buildall.sh').read_text()
-          functions, calls = driver.split('\nbuildLib "../zlib"', 1)
-          calls = 'buildLib "../zlib"' + calls
-          keep = {'../zlib', '../libpng', '../libexpat/expat', '../libfreetype', '../libfontconfig'}
-          import shlex
-          selected = [line for line in calls.replace('\\\n', ' ').splitlines() if line.startswith('buildLib ') and shlex.split(line)[1] in keep]
-          assert len(selected) == len(keep)
-          Path('cmake/fontconfig-validation.sh').write_text(functions + '\n' + '\n'.join(selected) + '\n')
-          PY
-          (cd cmake && sh fontconfig-validation.sh)
-          ext=a; if [ "$SHARED" = ON ]; then ext=so; fi
-          test -s "$PREFIX/lib/$ANDROID_ABI/libfontconfig.$ext"
-          test -f "$PREFIX/files/fonts/fonts.conf"
-          bin="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/$ANDROID_ABI/pkgconfig" PKG_CONFIG_PATH=
-          test "$(pkg-config --modversion fontconfig)" = 2.14.2
-          cat > "$RUNNER_TEMP/check.c" <<'EOF'
-          #include <fontconfig/fontconfig.h>
-          extern void FcConfigPathInit(const char *, const char *);
-          int main(void) { FcConfigPathInit("fonts", "fonts.conf"); return FcGetVersion() == FC_VERSION && FC_VERSION == 21402 ? 0 : 1; }
-          EOF
-          args=(); if [ "$SHARED" = OFF ]; then args+=(--static); fi
-          "$bin/aarch64-linux-android24-clang" "$RUNNER_TEMP/check.c" $(pkg-config "${args[@]}" --cflags --libs fontconfig) -o "$RUNNER_TEMP/consumer"
-          "$bin/llvm-readelf" -h "$RUNNER_TEMP/consumer" | grep AArch64
-          make -C libfontconfig ANDROID_NDK="$ANDROID_NDK" TARGET=arm64-v8a API=24 -j4
+          set -eu
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdk" 'cmake;3.22.1' 'ndk;29.0.13113456' 'platforms;android-35' 'build-tools;35.0.1'
+      - name: Build unmodified Android dependency driver
+        if: matrix.variant == 'shared'
+        working-directory: android-dependencies/cmake
+        shell: bash
+        run: |
+          ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.13113456" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-31 SHARED=ON bash ./buildall.sh
+      - name: Build DALi demo APK
+        if: matrix.variant == 'demo'
+        shell: bash
+        run: |
+          set -eux
+          export DALI_DIR="$GITHUB_WORKSPACE"
+          export DALI_ENV_DIR="$DALI_DIR/dali-env/android"
+          export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.13113456"
+          for repo in dali-core dali-adaptor dali-toolkit dali-demo; do
+            git clone --depth 1 "https://github.com/dalihub/$repo.git" "$DALI_DIR/$repo"
+            git -C "$DALI_DIR/$repo" rev-parse HEAD
+          done
+          curl -fsSL --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          cd dali-demo/build/android
+          ln -s "$DALI_DIR/android-dependencies" dali/android-dependencies
+          for repo in dali-core dali-adaptor dali-toolkit; do ln -s "$DALI_DIR/$repo" "dali/$repo"; done
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          printf 'android.useAndroidX=true\nandroid.enableJetifier=true\norg.gradle.jvmargs=-Xmx3072m\n' > gradle.properties
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon --console=plain assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
+          grep -E '^(assets/fonts/(fonts.conf|dejavu/)|lib/arm64-v8a/)' "$RUNNER_TEMP/apk-files"
