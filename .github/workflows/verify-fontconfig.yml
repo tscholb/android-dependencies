@@ -21,13 +21,13 @@ jobs:
         run: |
           set -eu
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdk" 'cmake;3.22.1' 'ndk;29.0.13113456' 'platforms;android-35' 'build-tools;35.0.1'
+          "$sdk" 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.1'
       - name: Build unmodified Android dependency driver
         if: matrix.variant == 'shared'
         working-directory: android-dependencies/cmake
         shell: bash
         run: |
-          ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.13113456" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-31 SHARED=ON bash ./buildall.sh
+          ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-31 SHARED=ON bash ./buildall.sh
       - name: Build DALi demo APK
         if: matrix.variant == 'demo'
         shell: bash
@@ -35,7 +35,7 @@ jobs:
           set -eux
           export DALI_DIR="$GITHUB_WORKSPACE" TARGET=arm64-v8a
           export DALI_ENV_DIR="$DALI_DIR/dali-env/android"
-          export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.13113456"
+          export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
           for repo in dali-core dali-adaptor dali-toolkit dali-demo; do
             git clone --depth 1 "https://github.com/dalihub/$repo.git" "$DALI_DIR/$repo"
             git -C "$DALI_DIR/$repo" rev-parse HEAD
@@ -43,7 +43,8 @@ jobs:
           curl -fsSL --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           cd dali-demo/build/android
-          ln -s "$DALI_DIR/android-dependencies" dali/android-dependencies
+          ndk_version=$(basename "$ANDROID_NDK")
+          sed -i "s/ndkVersion .*$/ndkVersion '$ndk_version'/" app/build.gradle
           for repo in dali-core dali-adaptor dali-toolkit dali-demo; do ln -s "$DALI_DIR/$repo" "dali/$repo"; done
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           printf 'android.useAndroidX=true\nandroid.enableJetifier=true\norg.gradle.jvmargs=-Xmx3072m\n' > gradle.properties
