@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -eux
-          export DALI_DIR="$GITHUB_WORKSPACE"
+          export DALI_DIR="$GITHUB_WORKSPACE" TARGET=arm64-v8a
           export DALI_ENV_DIR="$DALI_DIR/dali-env/android"
           export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_HOME/ndk/29.0.13113456"
           for repo in dali-core dali-adaptor dali-toolkit dali-demo; do
@@ -44,7 +44,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           cd dali-demo/build/android
           ln -s "$DALI_DIR/android-dependencies" dali/android-dependencies
-          for repo in dali-core dali-adaptor dali-toolkit; do ln -s "$DALI_DIR/$repo" "dali/$repo"; done
+          for repo in dali-core dali-adaptor dali-toolkit dali-demo; do ln -s "$DALI_DIR/$repo" "dali/$repo"; done
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           printf 'android.useAndroidX=true\nandroid.enableJetifier=true\norg.gradle.jvmargs=-Xmx3072m\n' > gradle.properties
           "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon --console=plain assembleDebug
