@@ -1,52 +1,42 @@
-name: DALi Android integration check
+name: DALi Android APK and Fontconfig ABI check
 on:
   push:
     branches: [verify/fontconfig-2.14.2-ndk]
 permissions:
   contents: read
 jobs:
-  integration:
+  demo:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [demo, shared]
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: android-dependencies
+          ref: 02ea54234cbf5b1e71f11066d848c025a5809071
+          persist-credentials: false
       - name: Set up DALi Android toolchain
         shell: bash
         run: |
-          set -eu
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdk" 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.1'
-      - name: Build unmodified Android dependency driver
-        if: matrix.variant == 'shared' && false
-        working-directory: android-dependencies/cmake
-        shell: bash
-        run: |
-          sed -i '/^target_link_libraries(\${CAIRO_LIB_TARGETS}/s/)$/ z)/' ../libcairo/CMakeLists.txt
-          ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-31 SHARED=ON bash ./buildall.sh
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.1'
       - name: Build DALi demo APK
-        if: matrix.variant == 'demo'
         shell: bash
         run: |
           set -eux
           export DALI_DIR="$GITHUB_WORKSPACE" TARGET=arm64-v8a
           export DALI_ENV_DIR="$DALI_DIR/dali-env/android"
           export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
-          for repo in dali-core dali-adaptor dali-toolkit dali-demo; do
-            git clone --depth 1 "https://github.com/dalihub/$repo.git" "$DALI_DIR/$repo"
-            git -C "$DALI_DIR/$repo" rev-parse HEAD
-          done
+          while read -r repo revision; do
+            git init --quiet "$DALI_DIR/$repo"
+            git -C "$DALI_DIR/$repo" fetch --quiet --depth=1 "https://github.com/dalihub/$repo.git" "$revision"
+            git -C "$DALI_DIR/$repo" checkout --quiet --detach FETCH_HEAD
+          done <<'REVISIONS'
+          dali-core 9492eaff5f8a103c33682982622878ce72c79faf
+          dali-adaptor 1e77f24f26208853cb78bb0b48a5706ea17d1286
+          dali-toolkit 9d5dd06ce0422f3584af791db65723cc45963d57
+          dali-demo 2b9317f064f4a7d98b2a3161bfc90f1ea22dc703
+          REVISIONS
           curl -fsSL --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          # Place the compatibility symbol in the archive member already used by Adaptor.
-          fc="$DALI_DIR/android-dependencies/libfontconfig"
-          sed -i '/^android\/fc-android\.c$/d' "$fc/android/sources.list"
-          cat "$fc/android/fc-android.c" >> "$fc/src/fccfg.c"
           cd dali-demo/build/android
           ndk_version=$(basename "$ANDROID_NDK")
           sed -i "s/ndkVersion .*$/ndkVersion '$ndk_version'/" app/build.gradle
@@ -58,3 +48,23 @@ jobs:
           test -s "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
           grep -E '^(assets/fonts/(fonts.conf|dejavu/)|lib/arm64-v8a/)' "$RUNNER_TEMP/apk-files"
+      - name: Check packaged Android libraries and font assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=dali-demo/build/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk" >/dev/null
+          unzip -p "$apk" assets/fonts/fonts.conf > "$RUNNER_TEMP/fonts.conf"
+          test -s "$RUNNER_TEMP/fonts.conf"
+          grep -E '^assets/fonts/dejavu/[^/]+\.[tT][tT][fF]$' "$RUNNER_TEMP/apk-files"
+          unzip -q "$apk" 'lib/arm64-v8a/libdali3-adaptor*.so' -d "$RUNNER_TEMP/export-check"
+          cd "$RUNNER_TEMP/export-check"
+          nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm" -D --defined-only --print-file-name lib/arm64-v8a/libdali3-adaptor*.so |
+            grep -E ' [T] FcConfigPathInit$'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dali-demo-arm64-debug
+          path: dali-demo/build/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
